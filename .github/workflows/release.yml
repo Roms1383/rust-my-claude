@@ -30,6 +30,9 @@ jobs:
             os: macos-latest
           - target: aarch64-apple-darwin
             os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: .exe
     steps:
       - uses: actions/checkout@v4
 
@@ -54,10 +57,11 @@ jobs:
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Stage asset
-        run: cp "target/${{ matrix.target }}/release/rust-my-claude" "rust-my-claude-${{ matrix.target }}"
+        shell: bash
+        run: cp "target/${{ matrix.target }}/release/rust-my-claude${{ matrix.ext }}" "rust-my-claude-${{ matrix.target }}${{ matrix.ext }}"
 
       - name: Attach to release
         uses: softprops/action-gh-release@v2
         with:
-          files: rust-my-claude-${{ matrix.target }}
+          files: rust-my-claude-${{ matrix.target }}${{ matrix.ext }}
           fail_on_unmatched_files: true
