@@ -34,12 +34,26 @@ pub fn fmt_countdown(resets_at: u64) -> String {
 }
 
 /// Format an epoch-seconds reset point as a local calendar date, e.g. "Jun 19".
-/// Shells out to `date` so the local timezone is respected; falls back to the
-/// countdown form if `date` is unavailable or fails.
+/// Shells out to the platform's date facility so the local timezone is
+/// respected; falls back to the countdown form if that's unavailable or fails.
 pub fn fmt_date(resets_at: u64) -> String {
-    Command::new("date")
+    #[cfg(unix)]
+    let output = Command::new("date")
         .args(["-d", &format!("@{resets_at}"), "+%b %-d"])
-        .output()
+        .output();
+    // Windows has no `date -d`; use .NET via PowerShell instead, which is
+    // present on every supported Windows version (5.1+ and Core/7+).
+    #[cfg(windows)]
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!(
+                "[DateTimeOffset]::FromUnixTimeSeconds({resets_at}).ToLocalTime().ToString('MMM d')"
+            ),
+        ])
+        .output();
+    output
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -48,20 +62,24 @@ pub fn fmt_date(resets_at: u64) -> String {
 }
 
 /// Shorten a directory path: replace home with `~`, keep at most the last 2
-/// path segments (e.g. `~/projects/foo/bar` → `foo/bar`).
+/// path segments (e.g. `~/projects/foo/bar` → `foo/bar`, `C:\Users\me\a\b` →
+/// `a\b`). Handles both `/` and `\` separators so it works on Windows paths.
 pub fn short_dir(path: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = dirs::home_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let p = if !home.is_empty() && path.starts_with(&home) {
         path.replacen(&home, "~", 1)
     } else {
         path.to_string()
     };
-    let parts: Vec<&str> = p.trim_end_matches('/').split('/').collect();
+    let parts: Vec<&str> = p
+        .trim_end_matches(['/', '\\'])
+        .split(['/', '\\'])
+        .collect();
     let n = parts.len();
     if n <= 2 {
         p
     } else {
-        format!("{}/{}", parts[n - 2], parts[n - 1])
+        format!("{}{}{}", parts[n - 2], std::path::MAIN_SEPARATOR, parts[n - 1])
     }
 }
 

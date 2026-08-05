@@ -9,6 +9,7 @@
 //!   help / --help / -h   Usage
 //!   --version            Version
 
+use std::env::current_dir;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -312,8 +313,8 @@ fn write_config(toml_content: &str) -> Result<PathBuf, String> {
 /// Patch `~/.claude/settings.json` to set the statusLine command, backing up
 /// any existing file first.
 fn patch_settings_json() -> Result<(), String> {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let settings_path = PathBuf::from(&home).join(".claude").join("settings.json");
+    let home = dirs::home_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
+    let settings_path = home.join(".claude").join("settings.json");
 
     // Get the absolute path to the running binary.
     let exe = std::env::current_exe()

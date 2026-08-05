@@ -276,11 +276,12 @@ pub fn resolve_path() -> PathBuf {
     if let Ok(p) = std::env::var("RUST_MY_CLAUDE_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        PathBuf::from(xdg)
+    let base = if let Some(config) = dirs::config_dir() {
+        config
+    } else if let Some(home) = dirs::home_dir() {
+        home.join(".config")
     } else {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "~".into());
-        PathBuf::from(home).join(".config")
+        PathBuf::from(".config")
     };
     base.join("rust-my-claude").join("config.toml")
 }
