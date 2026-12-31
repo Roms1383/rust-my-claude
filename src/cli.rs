@@ -310,6 +310,30 @@ fn write_config(toml_content: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Turn a canonicalized executable path into a command every shell can run.
+///
+/// On Windows `canonicalize()` returns a verbatim path (`\\?\C:\...`), which
+/// cmd rejects and which Git Bash mangles because it treats backslashes as
+/// escapes. Strip the prefix and use forward slashes, which cmd, PowerShell
+/// and Git Bash all accept. A path containing whitespace is double-quoted.
+fn shell_command_path(path: &str) -> String {
+    let path = if cfg!(windows) {
+        let stripped = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+        };
+        stripped.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    if path.contains(char::is_whitespace) {
+        format!("\"{path}\"")
+    } else {
+        path
+    }
+}
+
 /// Patch `~/.claude/settings.json` to set the statusLine command, backing up
 /// any existing file first.
 fn patch_settings_json() -> Result<(), String> {
@@ -320,7 +344,7 @@ fn patch_settings_json() -> Result<(), String> {
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("cannot resolve binary path: {e}"))?;
-    let exe_str = exe.to_string_lossy().to_string();
+    let exe_str = shell_command_path(&exe.to_string_lossy());
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -413,4 +437,37 @@ fn sample_input() -> Input {
 /// Used internally for previews. Delegates to `crate::render_statusline`.
 fn render_statusline(cfg: &config::Config, input: &Input) -> String {
     crate::render_statusline(cfg, input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_command_path;
+
+    #[cfg(windows)]
+    #[test]
+    fn strips_verbatim_prefix_and_uses_forward_slashes() {
+        assert_eq!(
+            shell_command_path(r"\\?\C:\Users\me\tools\rust-my-claude.exe"),
+            "C:/Users/me/tools/rust-my-claude.exe"
+        );
+        assert_eq!(
+            shell_command_path(r"\\?\UNC\server\share\rust-my-claude.exe"),
+            "//server/share/rust-my-claude.exe"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quotes_paths_with_spaces() {
+        assert_eq!(
+            shell_command_path(r"\\?\C:\Program Files\rmc.exe"),
+            "\"C:/Program Files/rmc.exe\""
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn leaves_unix_paths_alone() {
+        assert_eq!(shell_command_path("/usr/local/bin/rust-my-claude"), "/usr/local/bin/rust-my-claude");
+    }
 }
