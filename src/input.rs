@@ -5,7 +5,7 @@
 //!
 //! Reference: https://code.claude.com/docs/en/statusline
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Default, Clone)]
 pub struct Input {
@@ -85,13 +85,13 @@ pub struct ContextWindow {
     pub total_output_tokens: u64,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Deserialize, Serialize, Default, Clone)]
 pub struct RateLimits {
     pub five_hour: Option<RateWindow>,
     pub seven_day: Option<RateWindow>,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Deserialize, Serialize, Default, Clone)]
 pub struct RateWindow {
     pub used_percentage: Option<f64>,
     pub resets_at: Option<u64>,

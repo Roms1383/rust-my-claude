@@ -36,9 +36,42 @@ fn main() {
     let mut raw = String::new();
     io::stdin().read_to_string(&mut raw).ok();
     let input: Input = serde_json::from_str(&raw).unwrap_or_default();
+    export_usage(&input);
     let cfg = config::load();
     let output = render_statusline(&cfg, &input);
     print!("{output}");
+}
+
+/// Write the rate-limit figures to `~/.config/rust-my-claude/usage.json` so
+/// other tools (and Claude itself) can read the remaining quota.
+///
+/// Skipped when the input carries no rate limits, so empty or garbage stdin
+/// never clobbers the last good reading. Failures are ignored: the statusline
+/// must render regardless.
+fn export_usage(input: &Input) {
+    let Some(rate_limits) = &input.rate_limits else {
+        return;
+    };
+    let Some(home) = crate::util::home_dir() else {
+        return;
+    };
+    let updated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let json = serde_json::json!({
+        "updated_at": updated_at,
+        "five_hour": rate_limits.five_hour,
+        "seven_day": rate_limits.seven_day,
+    });
+    let dir = home.join(".config").join("rust-my-claude");
+    let tmp = dir.join(format!("usage.json.{}.tmp", std::process::id()));
+    // Write then rename, so a reader never sees a half-written file.
+    if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&tmp, json.to_string()).is_ok() {
+        if std::fs::rename(&tmp, dir.join("usage.json")).is_err() {
+            std::fs::remove_file(&tmp).ok();
+        }
+    }
 }
 
 /// Render a full two-line statusline string from config + input.
