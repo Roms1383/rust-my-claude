@@ -276,8 +276,10 @@ pub fn resolve_path() -> PathBuf {
     if let Ok(p) = std::env::var("RUST_MY_CLAUDE_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = if let Some(config) = dirs::config_dir() {
-        config
+    // Deliberately not `dirs::config_dir()`: that would move the config to
+    // `~/Library/Application Support` on macOS and `%APPDATA%` on Windows.
+    let base = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        PathBuf::from(xdg)
     } else if let Some(home) = dirs::home_dir() {
         home.join(".config")
     } else {
