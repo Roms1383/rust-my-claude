@@ -337,7 +337,7 @@ fn shell_command_path(path: &str) -> String {
 /// Patch `~/.claude/settings.json` to set the statusLine command, backing up
 /// any existing file first.
 fn patch_settings_json() -> Result<(), String> {
-    let home = dirs::home_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
+    let home = crate::util::home_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
     let settings_path = home.join(".claude").join("settings.json");
 
     // Get the absolute path to the running binary.

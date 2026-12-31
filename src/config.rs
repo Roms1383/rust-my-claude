@@ -276,11 +276,11 @@ pub fn resolve_path() -> PathBuf {
     if let Ok(p) = std::env::var("RUST_MY_CLAUDE_CONFIG") {
         return PathBuf::from(p);
     }
-    // Deliberately not `dirs::config_dir()`: that would move the config to
-    // `~/Library/Application Support` on macOS and `%APPDATA%` on Windows.
+    // Deliberately the XDG layout on every platform, so the config stays where
+    // existing installs already have it (no `%APPDATA%` / `~/Library`).
     let base = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         PathBuf::from(xdg)
-    } else if let Some(home) = dirs::home_dir() {
+    } else if let Some(home) = crate::util::home_dir() {
         home.join(".config")
     } else {
         PathBuf::from(".config")

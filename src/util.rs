@@ -1,6 +1,7 @@
 //! Shared formatting utilities.
 
-use std::process::Command;
+use std::path::PathBuf;
+use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Format a millisecond duration as e.g. "3m20s" or "45s".
@@ -33,53 +34,83 @@ pub fn fmt_countdown(resets_at: u64) -> String {
     }
 }
 
-/// Format an epoch-seconds reset point as a local calendar date, e.g. "Jun 19".
-/// Shells out to the platform's date facility so the local timezone is
-/// respected; falls back to the countdown form if that's unavailable or fails.
-pub fn fmt_date(resets_at: u64) -> String {
-    #[cfg(unix)]
-    let output = Command::new("date")
-        .args(["-d", &format!("@{resets_at}"), "+%b %-d"])
-        .output();
-    // Windows has no `date -d`; use .NET via PowerShell instead, which is
-    // present on every supported Windows version (5.1+ and Core/7+).
-    #[cfg(windows)]
-    let output = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "[DateTimeOffset]::FromUnixTimeSeconds({resets_at}).ToLocalTime().ToString('MMM d')"
-            ),
-        ])
-        .output();
+/// The user's home directory.
+///
+/// `$HOME` wins when set, exactly as before, so existing setups keep resolving
+/// the same paths. Otherwise ask the OS, which is what makes this work from
+/// cmd / PowerShell on Windows where `HOME` is normally unset.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+}
+
+/// Trimmed stdout of a finished command, if it succeeded and printed anything.
+fn stdout_text(output: std::io::Result<Output>) -> Option<String> {
     output
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| fmt_countdown(resets_at))
 }
 
+/// Format an epoch-seconds reset point as a local calendar date, e.g. "Jun 19".
+/// Shells out to `date` so the local timezone is respected; falls back to the
+/// countdown form if `date` is unavailable or fails.
+pub fn fmt_date(resets_at: u64) -> String {
+    let date = stdout_text(
+        Command::new("date")
+            .args(["-d", &format!("@{resets_at}"), "+%b %-d"])
+            .output(),
+    );
+    // Windows only has `date` when Git's tools are on PATH. When it is missing,
+    // ask .NET through PowerShell, with English month names to match `date`.
+    #[cfg(windows)]
+    let date = date.or_else(|| {
+        stdout_text(
+            Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!(
+                        "[DateTimeOffset]::FromUnixTimeSeconds({resets_at}).ToLocalTime()\
+                         .ToString('MMM d',[cultureinfo]::InvariantCulture)"
+                    ),
+                ])
+                .output(),
+        )
+    });
+    date.unwrap_or_else(|| fmt_countdown(resets_at))
+}
+
+/// Path separators `short_dir` splits on. Backslash only counts on Windows:
+/// elsewhere it is an ordinary character in a file name.
+const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
 /// Shorten a directory path: replace home with `~`, keep at most the last 2
-/// path segments (e.g. `~/projects/foo/bar` → `foo/bar`, `C:\Users\me\a\b` →
-/// `a\b`). Handles both `/` and `\` separators so it works on Windows paths.
+/// path segments (e.g. `~/projects/foo/bar` → `foo/bar`, and on Windows
+/// `C:\Users\me\a\b` → `a\b`).
 pub fn short_dir(path: &str) -> String {
-    let home = dirs::home_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let p = if !home.is_empty() && path.starts_with(&home) {
-        path.replacen(&home, "~", 1)
+    let home = home_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    short_dir_in(path, &home)
+}
+
+fn short_dir_in(path: &str, home: &str) -> String {
+    let p = if !home.is_empty() && path.starts_with(home) {
+        path.replacen(home, "~", 1)
     } else {
         path.to_string()
     };
-    let parts: Vec<&str> = p
-        .trim_end_matches(['/', '\\'])
-        .split(['/', '\\'])
-        .collect();
+    let trimmed = p.trim_end_matches(SEPARATORS);
+    let parts: Vec<&str> = trimmed.split(SEPARATORS).collect();
     let n = parts.len();
     if n <= 2 {
         p
     } else {
-        format!("{}{}{}", parts[n - 2], std::path::MAIN_SEPARATOR, parts[n - 1])
+        // Slice rather than re-join, so the path keeps its own separator.
+        let keep = parts[n - 2].len() + 1 + parts[n - 1].len();
+        trimmed[trimmed.len() - keep..].to_string()
     }
 }
 
@@ -161,5 +192,34 @@ impl std::fmt::Display for FormatValue {
             FormatValue::Str(s) => write!(f, "{s}"),
             FormatValue::Float(v) => write!(f, "{v}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_dir_in;
+
+    #[test]
+    fn shortens_unix_style_paths() {
+        assert_eq!(short_dir_in("/home/me/projects/foo/bar", "/home/me"), "foo/bar");
+        assert_eq!(short_dir_in("/home/me/projects/foo/bar/", "/home/me"), "foo/bar");
+        assert_eq!(short_dir_in("/home/me/foo", "/home/me"), "~/foo");
+        assert_eq!(short_dir_in("/home/me", "/home/me"), "~");
+        assert_eq!(short_dir_in("/opt/a/b/c", ""), "b/c");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shortens_windows_paths() {
+        assert_eq!(short_dir_in(r"C:\Users\me\dev\foo\bar", r"C:\Users\me"), r"foo\bar");
+        assert_eq!(short_dir_in(r"C:\Users\me\foo", r"C:\Users\me"), r"~\foo");
+        assert_eq!(short_dir_in("C:/Users/me/dev/foo/bar", r"C:\Users\me"), "foo/bar");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn backslash_is_not_a_separator_off_windows() {
+        assert_eq!(short_dir_in(r"/srv/a\b/c/d", ""), "c/d");
+        assert_eq!(short_dir_in(r"/srv/x/a\b", ""), r"x/a\b");
     }
 }
