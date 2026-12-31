@@ -315,7 +315,8 @@ fn write_config(toml_content: &str) -> Result<PathBuf, String> {
 /// On Windows `canonicalize()` returns a verbatim path (`\\?\C:\...`), which
 /// cmd rejects and which Git Bash mangles because it treats backslashes as
 /// escapes. Strip the prefix and use forward slashes, which cmd, PowerShell
-/// and Git Bash all accept. A path containing whitespace is double-quoted.
+/// and Git Bash all accept. A path containing whitespace is double-quoted,
+/// which cmd and Git Bash run but PowerShell does not (it would need `& "..."`).
 fn shell_command_path(path: &str) -> String {
     let path = if cfg!(windows) {
         let stripped = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
